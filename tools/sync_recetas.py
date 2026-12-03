@@ -20,10 +20,19 @@ SCRIPT_URL = re.search(r"SCRIPT_URL = '([^']+)'", open(TOOLS + 'build_anadir.py'
 VERSION_FILE = TOOLS + 'recetas_version.txt'
 
 
-def get(params):
+def get(params, timeout=45, tries=3):
+    """Asks the sheet's Apps Script web app. The script answers in 1-4 s, but Google's web app layer sometimes leaves
+    a request hanging for minutes (the script had already answered, or never got the request). A new request right
+    away works, so it tries up to 3 times before the run fails."""
     url = SCRIPT_URL + '?' + urllib.parse.urlencode(params)
-    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'tres-naranjos-sync'}), timeout=120) as r:
-        return json.loads(r.read().decode())
+    for n in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'tres-naranjos-sync'}), timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except Exception as e:  # timeout, connection error, or a Google error page instead of JSON
+            if n == tries: raise
+            print(f'the sheet did not answer ({type(e).__name__}: {e}); trying again ({n + 1}/{tries})', flush=True)
+            time.sleep(10 * n)
 
 
 def drive_id(foto):
@@ -157,7 +166,7 @@ def wide_cards():
     while waiting and time.time() - t0 < 240:
         for slug in list(waiting):
             try:
-                r = get({'accion': 'fotoancha', 'slug': slug})
+                r = get({'accion': 'fotoancha', 'slug': slug}, tries=1)  # this loop already asks again every 10 s
             except Exception:
                 r = {}
             if r.get('job') and r.get('listo'):
@@ -202,7 +211,7 @@ def main():
         if fid:
             d['photo'] = (d['slug'] + '-' + re.sub(r'[^a-z0-9]', '', fid.lower())[:6])
             if not os.path.exists(SITE + f"assets/tragos/{d['photo']}.webp"):
-                f = get({'accion': 'foto', 'id': fid})
+                f = get({'accion': 'foto', 'id': fid}, timeout=120)  # a whole photo, can take longer
                 if not f.get('ok'):
                     skipped.append((d['name'], 'foto no disponible')); continue
                 save_photo(base64.b64decode(f['b64']), d['photo'], d['slug'], ai=str(f.get('name', '')).startswith('ia-'))
